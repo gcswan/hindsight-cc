@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a Claude Code plugin that provides persistent memory across conversations using the Hindsight vector database. The plugin automatically stores conversation context and injects relevant memories from past sessions.
+This is a Claude Code plugin that provides persistent memory across conversations using the Hindsight vector database. The plugin automatically stores conversation context. Recall is on demand, through the slash commands; nothing is injected into prompts automatically.
 
 ## Setup and Installation
 
@@ -23,12 +23,10 @@ LLM credentials: the Hindsight server needs an LLM configured for its memory ope
 The plugin operates through Claude Code hooks defined in `hooks/hooks.json`:
 
 1. **SessionStart**: Runs `scripts/ensure-hindsight.sh` (health-probe-first: reuses any already-running server, otherwise starts the Docker container)
-2. **UserPromptSubmit**: Sequentially runs:
-   - `scripts/retain-prompt.py` - Stores the user's prompt in the memory bank (fire-and-forget, non-blocking)
-   - `scripts/inject-memories.py` - Queries for relevant memories and injects them into the prompt (injection is enabled; recall is hard-bounded at ~2.5s and soft-fails to no injection)
+2. **UserPromptSubmit**: Runs `scripts/retain-prompt.py` to store the user's prompt in the memory bank (fire-and-forget, non-blocking)
 3. **Stop**: Runs `scripts/retain-transcript.py` to store the conversation transcript segment (fire-and-forget, non-blocking)
 
-The three Python hook scripts are launched via `scripts/hs-python.sh`, a tiny POSIX-sh interpreter shim. It picks a working `python3` (preferring fast, direct system interpreters over a bare `python3` that may be a slow/broken pyenv·venv shim) and soft-fails to a silent no-op if none work — so a transiently-broken project interpreter can never turn a silent hook into a noisy "hook error". SessionStart's `ensure-hindsight.sh` invokes no Python and so is not routed through the shim.
+The two Python hook scripts are launched via `scripts/hs-python.sh`, a tiny POSIX-sh interpreter shim. It picks a working `python3` (preferring fast, direct system interpreters over a bare `python3` that may be a slow/broken pyenv·venv shim) and soft-fails to a silent no-op if none work — so a transiently-broken project interpreter can never turn a silent hook into a noisy "hook error". SessionStart's `ensure-hindsight.sh` invokes no Python and so is not routed through the shim.
 
 ### Memory Bank Isolation
 
@@ -54,16 +52,6 @@ This ensures working on the same repository from different paths shares the same
 - **Recreating**: `ensure-hindsight.sh recreate` (operator-run, never from hooks) stops the container, keeps it as `hindsight-prev`, creates and verifies a new one, and rolls back on failure. The embedded Postgres binaries in the data directory are architecture-specific; a mismatching `installation/` is parked as `installation.<arch>`, never deleted.
 - **Client**: Stdlib-only REST client `scripts/hindsight_api.py` (urllib/json) — no `hindsight-client` dependency
 
-### Memory Injection Format
-
-Memories are injected into prompts as XML blocks:
-```xml
-<hindsight-memories>
-memory text 1
-memory text 2
-</hindsight-memories>
-```
-
 ## Python Scripts
 
 All scripts follow a pattern of silently failing if Hindsight is unavailable. Set `HINDSIGHT_DEBUG=1` to enable verbose logging to stderr.
@@ -73,10 +61,9 @@ All scripts follow a pattern of silently failing if Hindsight is unavailable. Se
 - `scripts/ensure-hindsight.sh` - Health-probe-first check that reuses or starts the Hindsight Docker container; reads `config.env` at container-create time; `recreate` subcommand replaces the container with rollback
 - `scripts/hs-python.sh` - POSIX-sh interpreter shim that the Python hooks are launched through; probes candidate interpreters (preferring fast, direct system paths), execs the first that imports the stdlib the hooks need, and soft-fails to a silent no-op if none work
 - `scripts/retain-prompt.py` - Stores user prompts via `hindsight_api.retain_detached()`
-- `scripts/inject-memories.py` - Queries and injects relevant memories via `hindsight_api.recall()`
 - `scripts/retain-transcript.py` - Stores the last turn of the transcript, from the user's last prompt onwards (tool results and `isMeta` entries are `role="user"` too, so they don't count as the prompt)
 - `scripts/reflect.py` - Backs the `/hindsight-cc:reflect` command (AI-assisted decision support)
-- `scripts/search-memories.py` - Manual search utility for testing
+- `scripts/search-memories.py` - Backs the `/hindsight-cc:memory-search` command via `hindsight_api.recall()`
 - `scripts/get-status.py` - Status checking utility
 - `scripts/container_info.py` - Stdlib-only, read-only Docker facts (state, health, image architecture, memory) used by `get-status.py`
 

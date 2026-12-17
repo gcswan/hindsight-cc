@@ -54,7 +54,7 @@ addition to, the wizard) before starting Claude Code — see the examples under
 
 ## Features
 
-- **Automatic Memory Injection**: Relevant context from past conversations is automatically injected into your prompts
+- **On-Demand Recall**: Past context is searched only when you or the agent ask for it (`/hindsight-cc:memory-search`, `/hindsight-cc:reflect`); nothing is injected into prompts automatically
 - **Prompt Retention**: User prompts are stored for future semantic search
 - **Transcript Retention**: Complete conversation segments are stored at session end
 - **Per-Project Isolation**: Each project has its own memory bank
@@ -117,12 +117,12 @@ export HINDSIGHT_API_LLM_MODEL=your-model-name
 Once installed, the plugin works automatically:
 
 1. **On session start**: The Hindsight server is started if not already running (an already-running server is reused)
-2. **On each prompt**: Your prompt is stored, and relevant memories are injected
+2. **On each prompt**: Your prompt is stored
 3. **On session end**: The conversation transcript is stored
 
-Prompt and transcript retention are fire-and-forget (non-blocking). Memory
-injection runs a recall that is hard-bounded at ~2.5s and soft-fails to no
-injection, so a slow or unavailable server never holds up your prompt.
+Prompt and transcript retention are fire-and-forget (non-blocking), so a slow
+or unavailable server never holds up your prompt. To recall stored memories,
+use the slash commands below.
 
 ### Slash Commands
 
@@ -152,21 +152,8 @@ This ensures working on the same repository from different paths shares the same
 ### Hook Flow
 
 1. **SessionStart**: Starts the shared Hindsight server if not running (reuses it if it is)
-2. **UserPromptSubmit**:
-   - Stores the prompt for future search (fire-and-forget)
-   - Queries for relevant memories and injects them (recall bounded at ~2.5s)
+2. **UserPromptSubmit**: Stores the prompt for future search (fire-and-forget)
 3. **Stop**: Stores the conversation transcript (fire-and-forget)
-
-### Memory Format
-
-Memories are injected as:
-
-```xml
-<hindsight-memories>
-memory text 1
-memory text 2
-</hindsight-memories>
-```
 
 ## Configuration
 
@@ -224,7 +211,6 @@ Debug messages are prefixed with the script name and written to stderr:
 ```text
 [hindsight-cc:retain-prompt] Detected project directory: /home/user/code/hindsight-cc
 [hindsight-cc:retain-prompt] Bank ID: claude-code--gcswan-hindsight-cc
-[hindsight-cc:inject-memories] Found 3 memories
 ```
 
 For combined Claude Code and plugin debugging:
