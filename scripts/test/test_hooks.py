@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
-"""Integration tests for the three hook scripts and hooks.json.
+"""Integration tests for the hook scripts and hooks.json.
 
 The hook scripts are executed as subprocesses under the *system* python3 (bare
 `python3`, no venv) to prove they run on the stdlib-only interpreter the plugin
 ships with. Network is faked with a tiny loopback http.server so no live
 Hindsight server (and no Docker) is needed: we point HINDSIGHT_BASE_URL at the
-ephemeral stub. This exercises the real hindsight_api.recall / retain code path
+ephemeral stub. This exercises the real hindsight_api.retain code path
 end-to-end -- importantly, it avoids the sys.path trap where a stub
 `hindsight_api` module could never shadow the real one (the script's own dir is
 always sys.path[0]).
 """
 
-import importlib.util
-import io
 import json
 import subprocess
 import sys
@@ -162,48 +160,6 @@ def _poll_received(predicate, timeout=5.0, interval=0.05):
                 return item
         time.sleep(interval)
     return None
-
-
-class TestInjectMemories:
-    def test_prints_memory_block_when_results(self, stub_server):
-        base_url, set_results = stub_server
-        set_results([{"text": "mem A"}, {"text": "mem B"}])
-        proc = _run_hook(
-            "inject-memories.py", {"prompt": "what did we decide"}, base_url
-        )
-        assert proc.returncode == 0
-        expected = "<hindsight-memories>\nmem A\nmem B\n</hindsight-memories>\n"
-        assert proc.stdout == expected
-
-    def test_prints_nothing_when_no_results(self, stub_server):
-        base_url, set_results = stub_server
-        set_results([])
-        proc = _run_hook("inject-memories.py", {"prompt": "anything"}, base_url)
-        assert proc.returncode == 0
-        assert proc.stdout == ""
-
-    def test_skips_results_missing_text(self, stub_server):
-        base_url, set_results = stub_server
-        set_results([{"text": "keep"}, {"id": "no-text"}, {"text": ""}])
-        proc = _run_hook("inject-memories.py", {"prompt": "q"}, base_url)
-        assert proc.returncode == 0
-        assert proc.stdout == "<hindsight-memories>\nkeep\n</hindsight-memories>\n"
-
-    def test_no_server_prints_nothing_and_exits_zero(self):
-        # No HINDSIGHT_BASE_URL -> default localhost:8888, nothing listening.
-        proc = _run_hook("inject-memories.py", {"prompt": "q"})
-        assert proc.returncode == 0
-        assert proc.stdout == ""
-
-    def test_malformed_stdin_does_not_crash(self):
-        proc = _run_hook("inject-memories.py", "not json at all")
-        assert proc.returncode == 0
-        assert proc.stdout == ""
-
-    def test_empty_stdin_exits_zero(self):
-        proc = _run_hook("inject-memories.py", "")
-        assert proc.returncode == 0
-        assert proc.stdout == ""
 
 
 class TestRetainPrompt:
@@ -728,43 +684,6 @@ class TestRetainTranscript:
         assert proc.stdout == ""
 
 
-def _load_script_module(filename, mod_name):
-    """Load a hyphenated script (e.g. inject-memories.py) via importlib."""
-    path = SCRIPTS_DIR / filename
-    spec = importlib.util.spec_from_file_location(mod_name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-class TestInjectMemoriesRecallArgs:
-    """C2: inject-memories.py must call recall with timeout=2.5 and budget=low."""
-
-    def test_main_passes_hard_timeout_and_low_budget(self, monkeypatch):
-        inject = _load_script_module("inject-memories.py", "inject_under_test")
-
-        recorded = {}
-
-        def fake_recall(bank_id, query, **kwargs):
-            recorded["bank_id"] = bank_id
-            recorded["query"] = query
-            recorded["kwargs"] = kwargs
-            return []
-
-        # The script calls hindsight_api.recall; both the script's module and
-        # this test share the same imported hindsight_api object.
-        monkeypatch.setattr(inject.hindsight_api, "recall", fake_recall)
-        monkeypatch.setattr(
-            sys, "stdin", io.StringIO(json.dumps({"prompt": "hello there"}))
-        )
-
-        inject.main()
-
-        assert recorded["query"] == "hello there"
-        assert recorded["kwargs"].get("timeout") == 2.5
-        assert recorded["kwargs"].get("budget") == "low"
-
-
 class TestHooksJson:
     @pytest.fixture
     def hooks(self):
@@ -792,21 +711,17 @@ class TestHooksJson:
             for h in entry["hooks"]:
                 assert "install-dependencies" not in h["command"]
 
-    def test_user_prompt_submit_order(self, hooks):
+    def test_user_prompt_submit_only_retains_prompt(self, hooks):
         data, _ = hooks
         entries = data["hooks"]["UserPromptSubmit"]
         assert len(entries) == 1
         cmds = entries[0]["hooks"]
-        assert len(cmds) == 2
+        assert len(cmds) == 1
         # Routed through hs-python.sh so a broken ambient python3 degrades
         # silently instead of emitting a noisy hook error.
         assert cmds[0]["command"] == (
             "sh ${CLAUDE_PLUGIN_ROOT}/scripts/hs-python.sh "
             "${CLAUDE_PLUGIN_ROOT}/scripts/retain-prompt.py"
-        )
-        assert cmds[1]["command"] == (
-            "sh ${CLAUDE_PLUGIN_ROOT}/scripts/hs-python.sh "
-            "${CLAUDE_PLUGIN_ROOT}/scripts/inject-memories.py"
         )
 
     def test_stop_runs_retain_transcript(self, hooks):
@@ -850,16 +765,6 @@ class TestShimWiring:
     shim must transparently run the REAL hook scripts -- passing stdin through,
     forwarding stdout, and (when no interpreter works) degrading silently."""
 
-    def test_inject_memories_through_shim_emits_block(self, stub_server):
-        base_url, set_results = stub_server
-        set_results([{"text": "mem A"}, {"text": "mem B"}])
-        proc = _run_hook_via_shim(
-            "inject-memories.py", {"prompt": "what did we decide"}, base_url
-        )
-        assert proc.returncode == 0
-        # The shim's probe must not pollute the injected-prompt channel.
-        assert proc.stdout == "<hindsight-memories>\nmem A\nmem B\n</hindsight-memories>\n"
-
     def test_retain_prompt_through_shim_reaches_server(self, stub_server):
         """The shim must pass the hook payload on stdin through to the real
         script, whose detached (forked) retain then lands on the server."""
@@ -878,7 +783,7 @@ class TestShimWiring:
         hook degrades to a silent no-op (exit 0, no stdout) -- the whole point of
         the shim, vs a bare `python3` printing a CPython startup error."""
         proc = _run_hook_via_shim(
-            "inject-memories.py",
+            "retain-prompt.py",
             {"prompt": "q"},
             candidates="hs-nonexistent-interpreter-xyz",
         )

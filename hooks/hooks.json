@@ -19,10 +19,6 @@
           {
             "type": "command",
             "command": "sh ${CLAUDE_PLUGIN_ROOT}/scripts/hs-python.sh ${CLAUDE_PLUGIN_ROOT}/scripts/retain-prompt.py"
-          },
-          {
-            "type": "command",
-            "command": "sh ${CLAUDE_PLUGIN_ROOT}/scripts/hs-python.sh ${CLAUDE_PLUGIN_ROOT}/scripts/inject-memories.py"
           }
         ]
       }
